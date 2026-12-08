@@ -2,12 +2,12 @@
   <dialog
     ref="el"
     :class="['vc-layer', { def: !isDefAni }]"
-    closedby="none"
     @click="onClick"
+    @close="onClose"
   >
     <slot name="header">
       <div class="header">
-        <h1>{{ title }}{{ isDefAni }}</h1>
+        <h1>{{ title }}</h1>
         <button @click.stop="close">
           <i class="vc-icon-close"></i>
         </button>
@@ -23,77 +23,111 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { layerProps } from './types'
 
 defineOptions({
   name: 'VcLayer'
 })
 
+const { title = '标题', show: showProp } = defineProps(layerProps)
+const emits = defineEmits(['update:show'])
+
 const el = useTemplateRef('el')
-const { title = '标题' } = defineProps(layerProps)
 const isOpen = ref(false)
 const currentTargetEl = ref<HTMLElement | null>(null)
 
 const isDefAni = computed(() => !!currentTargetEl.value)
 
+watch(
+  () => showProp,
+  val => {
+    if (val) {
+      show(null)
+    } else {
+      close()
+    }
+  }
+)
+
 function show(e: MouseEvent) {
-  return new Promise((resolve, reject) => {
+  return new Promise(async (resolve, reject) => {
     if (!el.value) {
       reject('el is null')
       return
     }
 
     if (e) {
-      el.value.style.viewTransitionName = 'screenDialog-open'
       // 需要处理ts类型错误
       currentTargetEl.value = (e.currentTarget || e.target) as HTMLElement
 
       if (currentTargetEl.value) {
         currentTargetEl.value.style.viewTransitionName = 'screenDialog-open'
       }
-    }
 
-    document.startViewTransition(() => {
-      if (currentTargetEl.value)
-        currentTargetEl.value.style.viewTransitionName = ''
+      const transition = document.startViewTransition(() => {
+        if (currentTargetEl.value)
+          currentTargetEl.value.style.viewTransitionName = ''
 
-      el.value?.showModal()
+        el.value.style.viewTransitionName = 'screenDialog-open'
+        el.value?.showModal()
+        isOpen.value = true
+
+        resolve(true)
+      })
+
+      try {
+        await transition.finished
+      } finally {
+        el.value.style.viewTransitionName = ''
+      }
+    } else {
+      el.value.showModal()
       isOpen.value = true
+      currentTargetEl.value = null
 
       resolve(true)
-    })
+    }
+
+    emits('update:show', true)
   })
 }
 
 function close() {
-  return new Promise(async resolve => {
-    if (!el.value) return
+  return new Promise(async (resolve, reject) => {
+    if (!el.value) {
+      reject('el is null')
+      return
+    }
 
-    console.log('close', currentTargetEl.value)
-    if (currentTargetEl.value)
+    if (currentTargetEl.value) {
       el.value.style.viewTransitionName = 'screenDialog-hide'
 
-    const transition = document.startViewTransition(() => {
-      if (el.value) el.value.style.viewTransitionName = ''
+      const transition = document.startViewTransition(() => {
+        if (el.value) el.value.style.viewTransitionName = ''
 
-      if (currentTargetEl.value) {
-        currentTargetEl.value.style.viewTransitionName = 'screenDialog-hide'
+        if (currentTargetEl.value) {
+          currentTargetEl.value.style.viewTransitionName = 'screenDialog-hide'
+        }
+
+        el.value?.close('close')
+        isOpen.value = false
+
+        resolve(true)
+      })
+
+      try {
+        await transition.finished
+      } finally {
+        if (currentTargetEl.value) {
+          currentTargetEl.value.style.viewTransitionName = ''
+          currentTargetEl.value = null
+        }
       }
-
-      el.value?.close()
+    } else {
+      el.value.close('close')
       isOpen.value = false
-
       resolve(true)
-    })
-
-    try {
-      await transition.finished
-    } finally {
-      if (currentTargetEl.value) {
-        currentTargetEl.value.style.viewTransitionName = ''
-        currentTargetEl.value = null
-      }
     }
   })
 }
@@ -102,6 +136,16 @@ function onClick(e: MouseEvent) {
   if (e.target === el.value) {
     close()
   }
+}
+
+function onClose(e: EventInit) {
+  if (el.value.returnValue !== 'close') {
+    close()
+  } else {
+    console.warn('close', el.value.returnValue)
+    emits('update:show', false)
+  }
+  console.warn('close', el.value.returnValue)
 }
 
 defineExpose({
