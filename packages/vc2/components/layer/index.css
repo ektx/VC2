@@ -5,11 +5,12 @@
   box-shadow: 0 0 50px -10px #0000004d;
   border-radius: 10px;
   background: light-dark(#fff, #252525);
+  overscroll-behavior: contain;
 
   &.def {
     --duration: 0.3s;
     opacity: 0;
-    transform: translateY(-20%);
+    transform: translateY(30%);
     transition:
       opacity var(--duration) ease-in-out,
       transform var(--duration) ease-in-out,
@@ -52,6 +53,8 @@
   &::backdrop {
     background: rgba(0, 0, 0, 0);
     transition: background 0.3s ease-out;
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   &[open] {
@@ -80,11 +83,10 @@
 
 ::view-transition-old(screenDialog-open) {
   animation-duration: 0.1s;
-  /* display: none; */
-  /* opacity: 0; */
+  display: none;
+  opacity: 0;
 }
 ::view-transition-new(screenDialog-hide) {
   display: none;
   opacity: 0;
-  transform: translateY(0em);
 }

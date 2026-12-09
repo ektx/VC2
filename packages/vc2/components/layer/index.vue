@@ -3,6 +3,7 @@
     ref="el"
     :class="['vc-layer', { def: !isDefAni }]"
     @click="onClick"
+    @cancel.prevent="onCancel"
     @close="onClose"
   >
     <slot name="header">
@@ -37,7 +38,13 @@ const el = useTemplateRef('el')
 const isOpen = ref(false)
 const currentTargetEl = ref<HTMLElement | null>(null)
 
+/** 是否走浏览器原生 def 动画(没有触发元素时) */
 const isDefAni = computed(() => !!currentTargetEl.value)
+
+/** 防重入:关闭动画进行中 / 打开动画进行中 */
+let transitioning = false
+/** 标记本次 close 是否由内部程序触发,避免 onClose 重复处理 */
+let internalClosing = false
 
 watch(
   () => showProp,
@@ -51,101 +58,119 @@ watch(
 )
 
 function show(e: MouseEvent | null) {
-  return new Promise(async (resolve, reject) => {
-    if (!el.value) {
-      reject('el is null')
-      return
-    }
+  return new Promise<boolean>(async (resolve, reject) => {
+    if (!el.value) return reject('el is null')
+    if (isOpen.value) return resolve(true)
 
-    if (e) {
-      // 需要处理ts类型错误
-      currentTargetEl.value = (e.currentTarget || e.target) as HTMLElement
-
-      if (currentTargetEl.value) {
-        currentTargetEl.value.style.viewTransitionName = 'screenDialog-open'
-      }
-
-      const transition = document.startViewTransition(() => {
-        if (currentTargetEl.value)
-          currentTargetEl.value.style.viewTransitionName = ''
-
-        el.value.style.viewTransitionName = 'screenDialog-open'
-        el.value?.showModal()
-        isOpen.value = true
-
-        resolve(true)
-      })
-
-      try {
-        await transition.finished
-      } finally {
-        el.value.style.viewTransitionName = ''
-      }
-    } else {
+    // 没有触发元素:直接显示,走 def 原生动画
+    if (!e) {
       el.value.showModal()
       isOpen.value = true
       currentTargetEl.value = null
+      emits('update:show', true)
+      return resolve(true)
+    }
 
-      resolve(true)
+    const target = (e.currentTarget || e.target) as HTMLElement
+    currentTargetEl.value = target
+
+    // old 快照:按钮带 open
+    target.style.viewTransitionName = 'screenDialog-open'
+    // 确保 dialog 此时无 name
+    el.value.style.viewTransitionName = ''
+
+    transitioning = true
+
+    const transition = document.startViewTransition(() => {
+      // new 快照:按钮清空,dialog 带 open
+      target.style.viewTransitionName = ''
+      el.value!.style.viewTransitionName = 'screenDialog-open'
+      el.value!.showModal()
+      isOpen.value = true
+    })
+
+    try {
+      await transition.finished
+    } finally {
+      if (el.value) el.value.style.viewTransitionName = ''
+      target.style.viewTransitionName = ''
+      transitioning = false
     }
 
     emits('update:show', true)
+    resolve(true)
   })
 }
 
 function close() {
-  return new Promise(async (resolve, reject) => {
-    if (!el.value) {
-      reject('el is null')
-      return
-    }
+  return new Promise<boolean>(async (resolve, reject) => {
+    if (!el.value) return reject('el is null')
+    if (!isOpen.value) return resolve(true)
+    if (transitioning) return resolve(false)
 
-    if (currentTargetEl.value) {
-      el.value.style.viewTransitionName = 'screenDialog-hide'
+    const target = currentTargetEl.value
 
-      const transition = document.startViewTransition(() => {
-        if (el.value) el.value.style.viewTransitionName = ''
-
-        if (currentTargetEl.value) {
-          currentTargetEl.value.style.viewTransitionName = 'screenDialog-hide'
-        }
-
-        el.value?.close('close')
-        isOpen.value = false
-
-        resolve(true)
-      })
-
-      try {
-        await transition.finished
-      } finally {
-        if (currentTargetEl.value) {
-          currentTargetEl.value.style.viewTransitionName = ''
-          currentTargetEl.value = null
-        }
-      }
-    } else {
+    // 没有触发元素:直接关闭,走 def 原生动画
+    if (!target) {
+      internalClosing = true
       el.value.close('close')
       isOpen.value = false
-      resolve(true)
+      emits('update:show', false)
+      return resolve(true)
     }
+
+    transitioning = true
+
+    // 1. old 快照:dialog 带 hide,按钮必须无 name
+    target.style.viewTransitionName = ''
+    el.value.style.viewTransitionName = 'screenDialog-hide'
+
+    // 2. 启动过渡
+    const transition = document.startViewTransition(() => {
+      // 3. new 快照:按钮带 hide(作为 morph 目标),dialog 清空并关闭
+      target.style.viewTransitionName = 'screenDialog-hide'
+      el.value!.style.viewTransitionName = ''
+      internalClosing = true
+      el.value!.close('close')
+      isOpen.value = false
+    })
+
+    try {
+      await transition.finished
+    } finally {
+      target.style.viewTransitionName = ''
+      if (el.value) el.value.style.viewTransitionName = ''
+      transitioning = false
+      currentTargetEl.value = null
+    }
+
+    emits('update:show', false)
+    resolve(true)
   })
 }
 
 function onClick(e: MouseEvent) {
+  // 点击遮罩(命中 dialog 自身)才关闭
   if (e.target === el.value) {
     close()
   }
 }
 
-function onClose(e: EventInit) {
-  if (el.value.returnValue !== 'close') {
-    close()
-  } else {
-    console.warn('close', el.value.returnValue)
-    emits('update:show', false)
+function onCancel() {
+  // ESC:阻止浏览器默认关闭,统一走我们的 close()
+  close()
+}
+
+function onClose() {
+  // 只同步状态,绝不在这里再调 close()
+  if (internalClosing) {
+    internalClosing = false
+    return
   }
-  console.warn('close', el.value.returnValue)
+  // 外部直接调用 el.close() 绕过组件方法时,兜底同步
+  isOpen.value = false
+  currentTargetEl.value = null
+  emits('update:show', false)
 }
 
 defineExpose({
