@@ -12,12 +12,21 @@ const mdDocDir = '../doc'
 const temSaveDir = '.cache'
 
 export default async function () {
+  let watcher = null
+  let isServer = false
+
   return {
     // 必须的，将会在 warning 和 error 中显示
     name: virtualModuleId,
     // enforce: 'pre',
 
+    configResolved(config) {
+      isServer = config.command === 'serve'
+    },
+
     buildStart() {
+      if (!isServer) return // 打包时 不监听文件变化
+
       const watcher = chokidar.watch([mdDocDir], {
         persistent: true
       })
@@ -42,11 +51,19 @@ export default async function () {
       })
     },
 
+    // 关闭监听文件变化
+    closeBoundle() {
+      watcher?.close()
+      watcher = null
+    },
+
+    // 解析路由模块 id
     resolveId(id) {
       if (id === virtualModuleId) {
         return resolvedVirtualModuleId
       }
     },
+    // 加载路由配置
     async load(id) {
       if (id === resolvedVirtualModuleId) {
         const routerDir = mdDocDir
