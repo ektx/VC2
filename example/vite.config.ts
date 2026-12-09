@@ -12,6 +12,10 @@ export default defineConfig({
   server: {
     port: 3010
   },
+  build: {
+    outDir: resolve(__dirname, '../docs'),
+    emptyOutDir: true
+  },
   plugins: [vue(), vueJSX(), virtualRouter()],
   resolve: {
     alias: {
