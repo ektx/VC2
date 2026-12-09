@@ -2,8 +2,8 @@
   <dialog
     ref="el"
     :class="['vc-layer', { def: !isDefAni }]"
-    closedby="none"
     @click="onClick"
+    @close="onClose"
   >
     <slot name="header">
       <div class="header">
@@ -30,8 +30,8 @@ defineOptions({
   name: 'VcLayer'
 })
 
-const { title = '标题', show: showProp = false } = defineProps(layerProps)
-const emit = defineEmits(['update:show'])
+const { title = '标题', show: showProp } = defineProps(layerProps)
+const emits = defineEmits(['update:show'])
 
 const el = useTemplateRef('el')
 const isOpen = ref(false)
@@ -50,64 +50,84 @@ watch(
   }
 )
 
-function show(e: MouseEvent) {
-  return new Promise((resolve, reject) => {
+function show(e: MouseEvent | null) {
+  return new Promise(async (resolve, reject) => {
     if (!el.value) {
       reject('el is null')
       return
     }
 
     if (e) {
+      // 需要处理ts类型错误
       currentTargetEl.value = (e.currentTarget || e.target) as HTMLElement
-      // 旧状态：只给目标元素设置 name，dialog 此时是关闭状态不应设置
+
       if (currentTargetEl.value) {
         currentTargetEl.value.style.viewTransitionName = 'screenDialog-open'
       }
-    }
 
-    document.startViewTransition(() => {
-      // 新状态：目标清除 name，dialog 设置 name 并打开
-      if (currentTargetEl.value)
-        currentTargetEl.value.style.viewTransitionName = ''
+      const transition = document.startViewTransition(() => {
+        if (currentTargetEl.value)
+          currentTargetEl.value.style.viewTransitionName = ''
 
-      if (el.value) el.value.style.viewTransitionName = 'screenDialog-open'
+        el.value.style.viewTransitionName = 'screenDialog-open'
+        el.value?.showModal()
+        isOpen.value = true
 
-      el.value?.showModal()
+        resolve(true)
+      })
+
+      try {
+        await transition.finished
+      } finally {
+        el.value.style.viewTransitionName = ''
+      }
+    } else {
+      el.value.showModal()
       isOpen.value = true
+      currentTargetEl.value = null
 
       resolve(true)
-    })
+    }
+
+    emits('update:show', true)
   })
 }
 
 function close() {
-  return new Promise(async resolve => {
-    if (!el.value) return
+  return new Promise(async (resolve, reject) => {
+    if (!el.value) {
+      reject('el is null')
+      return
+    }
 
-    if (currentTargetEl.value)
+    if (currentTargetEl.value) {
       el.value.style.viewTransitionName = 'screenDialog-hide'
 
-    const transition = document.startViewTransition(() => {
-      if (el.value) el.value.style.viewTransitionName = ''
+      const transition = document.startViewTransition(() => {
+        if (el.value) el.value.style.viewTransitionName = ''
 
-      if (currentTargetEl.value) {
-        currentTargetEl.value.style.viewTransitionName = 'screenDialog-hide'
+        if (currentTargetEl.value) {
+          currentTargetEl.value.style.viewTransitionName = 'screenDialog-hide'
+        }
+
+        el.value?.close('close')
+        isOpen.value = false
+
+        resolve(true)
+      })
+
+      try {
+        await transition.finished
+      } finally {
+        if (currentTargetEl.value) {
+          currentTargetEl.value.style.viewTransitionName = ''
+          currentTargetEl.value = null
+        }
       }
-
-      el.value?.close()
+    } else {
+      el.value.close('close')
       isOpen.value = false
-      emit('update:show', isOpen.value)
-
       resolve(true)
-    })
-
-    try {
-      await transition.finished
-    } finally {
-      if (currentTargetEl.value) {
-        currentTargetEl.value.style.viewTransitionName = ''
-        currentTargetEl.value = null
-      }
     }
   })
 }
@@ -116,6 +136,16 @@ function onClick(e: MouseEvent) {
   if (e.target === el.value) {
     close()
   }
+}
+
+function onClose(e: EventInit) {
+  if (el.value.returnValue !== 'close') {
+    close()
+  } else {
+    console.warn('close', el.value.returnValue)
+    emits('update:show', false)
+  }
+  console.warn('close', el.value.returnValue)
 }
 
 defineExpose({
