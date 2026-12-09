@@ -149,9 +149,9 @@ function close() {
   })
 }
 
-function onClick(e: MouseEvent) {
-  // 点击遮罩(命中 dialog 自身)才关闭
-  if (e.target === el.value) {
+function onClick(e: Event) {
+  // @ts-ignore
+  if (e.pseudoTarget?.type === '::backdrop') {
     close()
   }
 }
